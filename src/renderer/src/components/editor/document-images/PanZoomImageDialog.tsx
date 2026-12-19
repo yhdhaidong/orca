@@ -1,18 +1,9 @@
 import React, { useRef, useState } from 'react'
 import { useComposedRefs } from 'radix-ui/internal'
-import {
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Download,
-  Maximize,
-  X,
-  ZoomIn,
-  ZoomOut
-} from 'lucide-react'
+import { ChevronLeft, ChevronRight, Copy, Maximize, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { toast } from 'sonner'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { translate } from '@/i18n/i18n'
 import { useTranslate } from '@/i18n/use-translate'
@@ -25,6 +16,7 @@ import {
 import { IMAGE_VIEWER_ZOOM_STEP } from '../viewer-viewport/image-viewer-zoom'
 import { imageClipboardPngDataUrl } from './image-png-export'
 import type { PanZoomSize } from '../../../../../shared/document-preview/pan-zoom-view'
+import { PanZoomImageDownloadAction } from './PanZoomImageDownloadAction'
 import { PanZoomImageSurface } from './PanZoomImageSurface'
 import { usePanZoomViewport } from '../viewer-viewport/use-pan-zoom-viewport'
 import { useViewerZoomCommands } from '../viewer-viewport/use-viewer-zoom-commands'
@@ -257,17 +249,6 @@ function PanZoomImageCanvas({
   const imageSrc = src && src !== failedSrc ? src : null
   const loading = loadingFallback !== undefined && imageSrc !== null && imageSrc !== settledSrc
   const content = size ?? (loaded && loaded.src === imageSrc ? loaded.size : null)
-  const downloadLabel = t('components.native-chat.notes.download', 'Download')
-  const rawDownloadSrc = downloadSrc !== undefined ? downloadSrc : imageSrc
-  const downloadReady = Boolean(imageSrc && (settledSrc === imageSrc || size))
-  const safeDownloadHref =
-    canDownload &&
-    downloadReady &&
-    rawDownloadSrc &&
-    /^(?:blob:|data:image\/|https?:)/i.test(rawDownloadSrc)
-      ? rawDownloadSrc
-      : null
-  const downloadName = downloadFilename?.trim() || title
   // Fitted images stay clear of the toolbar row above them.
   const panZoom = usePanZoomViewport({
     content,
@@ -386,28 +367,12 @@ function PanZoomImageCanvas({
               <Copy />
             </ToolbarButton>
             {canDownload ? (
-              safeDownloadHref ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <a
-                      href={safeDownloadHref}
-                      download={downloadName}
-                      aria-label={downloadLabel}
-                      rel={/^https?:/i.test(safeDownloadHref) ? 'noopener noreferrer' : undefined}
-                      className={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }))}
-                    >
-                      <Download />
-                    </a>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom" sideOffset={4}>
-                    {downloadLabel}
-                  </TooltipContent>
-                </Tooltip>
-              ) : (
-                <ToolbarButton label={downloadLabel} disabled>
-                  <Download />
-                </ToolbarButton>
-              )
+              <PanZoomImageDownloadAction
+                src={imageSrc}
+                downloadSrc={downloadSrc}
+                ready={Boolean(imageSrc && (settledSrc === imageSrc || size))}
+                filename={downloadFilename?.trim() || title}
+              />
             ) : null}
             {toolbarActions}
             <ToolbarButton

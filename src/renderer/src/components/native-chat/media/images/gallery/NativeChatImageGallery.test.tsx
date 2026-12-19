@@ -545,53 +545,111 @@ it('leaves GitHub attachment images out of the image set', () => {
   expect(screen.queryByRole('button', { name: 'Next image' })).toBeNull()
 })
 
+const PNG_BYTES = new Uint8Array(Buffer.from(PNG.content, 'base64'))
+
 const expectDisabledDownload = () => {
   expect(screen.queryByRole('link', { name: 'Download' })).toBeNull()
+  expect(screen.queryByRole('link', { name: 'Open in browser' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Download' }).hasAttribute('disabled')).toBe(true)
 }
 
-const expectDownloadLink = (href: string, filename: string) => {
+const expectDisabledOpenInBrowser = () => {
+  expect(screen.queryByRole('link', { name: 'Open in browser' })).toBeNull()
+  expect(screen.queryByRole('link', { name: 'Download' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Open in browser' }).hasAttribute('disabled')).toBe(
+    true
+  )
+}
+
+const expectLocalDownloadLink = async (href: string, filename: string) => {
+  expect(href.startsWith('blob:')).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
+  expect(screen.queryByRole('link', { name: 'Open in browser' })).toBeNull()
   const link = screen.getByRole('link', { name: 'Download' })
   expect(link.getAttribute('href')).toBe(href)
   expect(link.getAttribute('download')).toBe(filename)
-  expect(link.getAttribute('rel')).toBe(/^https?:/i.test(href) ? 'noopener noreferrer' : null)
+  expect(link.getAttribute('target')).toBeNull()
+  const blob = resolveObjectURL(href)
+  if (!blob) {
+    throw new Error('expected blob URL to resolve to a Blob')
+  }
+  expect(blob.type).toBe('image/png')
+  expect(blob.size).toBeGreaterThan(0)
+  expect(new Uint8Array(await blob.arrayBuffer())).toEqual(PNG_BYTES)
 }
 
-it('exposes Download in the gallery once loaded, across steps, and disables it on error', async () => {
+const expectOpenInBrowserLink = (href: string) => {
+  expect(screen.queryByRole('link', { name: 'Download' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Open in browser' })).toBeNull()
+  const link = screen.getByRole('link', { name: 'Open in browser' })
+  expect(link.getAttribute('href')).toBe(href)
+  expect(link.getAttribute('target')).toBe('_blank')
+  expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+  expect(link.hasAttribute('download')).toBe(false)
+}
+
+it('exposes local blob Download across local gallery steps and switches to Open in browser for remote images', async () => {
   vi.mocked(readLocalImagePreview).mockResolvedValue(PNG)
   render(
     <Chat
       messages={[
         { id: 'first', images: [{ type: 'image-ref', path: '/w/shot.png' }] },
-        { id: 'second', images: [image('other.png')] },
-        { id: 'third', images: [image('broken.png')] }
+        { id: 'second', images: [{ type: 'image-ref', path: '/w/second.png' }] },
+        { id: 'third', images: [image('other.png')] }
       ]}
     />
   )
   await screen.findByRole('button', { name: 'View image: shot.png' })
+  await screen.findByRole('button', { name: 'View image: second.png' })
   open('shot.png')
   expectDisabledDownload()
   const firstFrame = dialog().querySelector('img')!
   const firstUrl = firstFrame.src
   loadImage(firstFrame)
-  expectDownloadLink(firstUrl, 'shot.png')
+  await expectLocalDownloadLink(firstUrl, 'shot.png')
 
   right()
-  expect(shown()).toBe('other.png')
+  expect(shown()).toBe('second.png')
   expectDisabledDownload()
-  loadImage(dialog().querySelector('img')!)
-  expectDownloadLink('https://example.invalid/other.png', 'other.png')
+  const secondFrame = dialog().querySelector('img')!
+  const secondUrl = secondFrame.src
+  expect(secondUrl).not.toBe(firstUrl)
+  loadImage(secondFrame)
+  await expectLocalDownloadLink(secondUrl, 'second.png')
 
   left()
   expect(shown()).toBe('shot.png')
   expectDisabledDownload()
   loadImage(dialog().querySelector('img')!)
-  expectDownloadLink(firstUrl, 'shot.png')
+  await expectLocalDownloadLink(firstUrl, 'shot.png')
 
   right()
   right()
+  expect(shown()).toBe('other.png')
+  expectDisabledOpenInBrowser()
+  loadImage(dialog().querySelector('img')!)
+  expectOpenInBrowserLink('https://example.invalid/other.png')
+})
+
+it('uses Open in browser for cross-origin remote gallery images and disables it on error', () => {
+  render(
+    <Chat
+      messages={[
+        { id: 'first', images: [image('remote.png')] },
+        { id: 'second', images: [image('broken.png')] }
+      ]}
+    />
+  )
+  open('remote.png')
+  expectDisabledOpenInBrowser()
+  loadImage(dialog().querySelector('img')!)
+  expectOpenInBrowserLink('https://example.invalid/remote.png')
+
+  right()
   expect(shown()).toBe('broken.png')
+  expectDisabledOpenInBrowser()
   fireEvent.error(dialog().querySelector('img')!)
   expectDisabledDownload()
 })
@@ -611,14 +669,14 @@ it('disables gallery Download while an expired local blob rereads and restores i
   const frame = dialog().querySelector('img')!
   const url = frame.src
   loadImage(frame)
-  expectDownloadLink(url, 'shot.png')
+  await expectLocalDownloadLink(url, 'shot.png')
 
   rerender(<Chat messages={[]} loaded={['first', 'second']} />)
   expireOriginals()
   expectDisabledDownload()
 
   await act(async () => reread.resolve(PNG))
-  expectDownloadLink(url, 'shot.png')
+  await expectLocalDownloadLink(url, 'shot.png')
 })
 
 it('exposes Download in the standalone Markdown lightbox and tracks local blob rereads', async () => {
@@ -640,13 +698,26 @@ it('exposes Download in the standalone Markdown lightbox and tracks local blob r
   fireEvent.click(screen.getByRole('button', { name: 'View image: shot' }))
   expectDisabledDownload()
   loadImage(dialog().querySelector('img')!)
-  expectDownloadLink(url, 'shot.png')
+  await expectLocalDownloadLink(url, 'shot.png')
 
   expireOriginals()
   expectDisabledDownload()
 
   await act(async () => reread.resolve(PNG))
-  expectDownloadLink(url, 'shot.png')
+  await expectLocalDownloadLink(url, 'shot.png')
+})
+
+it('uses Open in browser for cross-origin remote images in the standalone Markdown lightbox', () => {
+  render(
+    <NativeChatMarkdownImageOwnerContext value={OWNER}>
+      <NativeChatMarkdownImage src="https://example.invalid/remote.png" alt="remote.png" />
+    </NativeChatMarkdownImageOwnerContext>
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Load image' }))
+  fireEvent.click(screen.getByRole('button', { name: 'View image: remote.png' }))
+  expectDisabledOpenInBrowser()
+  loadImage(dialog().querySelector('img')!)
+  expectOpenInBrowserLink('https://example.invalid/remote.png')
 })
 
 it('uses the local basename for Download when a Markdown image has non-filename alt text', async () => {
@@ -675,5 +746,5 @@ it('uses the local basename for Download when a Markdown image has non-filename 
   fireEvent.load(preview)
   open('Diagram preview')
   loadImage(dialog().querySelector('img')!)
-  expectDownloadLink(url, 'diagram.png')
+  await expectLocalDownloadLink(url, 'diagram.png')
 })
